@@ -1,48 +1,67 @@
 import ExpoModulesCore
+import CoreBluetooth
 
 public class ExpoBleModule: Module {
-  // Each module class must implement the definition function. The definition consists of components
-  // that describes the module's functionality and behavior.
-  // See https://docs.expo.dev/modules/module-api for more details about available components.
+  private var bleManager: BleManager?
+  
   public func definition() -> ModuleDefinition {
-    // Sets the name of the module that JavaScript code will use to refer to the module. Takes a string as an argument.
-    // Can be inferred from module's class name, but it's recommended to set it explicitly for clarity.
-    // The module will be accessible from `requireNativeModule('ExpoBle')` in JavaScript.
     Name("ExpoBle")
-
-    // Sets constant properties on the module. Can take a dictionary or a closure that returns a dictionary.
-    Constants([
-      "PI": Double.pi
-    ])
-
-    // Defines event names that the module can send to JavaScript.
-    Events("onChange")
-
-    // Defines a JavaScript synchronous function that runs the native code on the JavaScript thread.
-    Function("hello") {
-      return "Hello world! 👋"
+    
+    Events(
+      "onStateChange",
+      "onDeviceFound",
+      "onDeviceDisconnected",
+      "onDeviceConnected",
+      "onScanStarted",
+      "onScanStopped"
+    )
+    
+    OnCreate {
+      self.bleManager = BleManager(module: self)
     }
-
-    // Defines a JavaScript function that always returns a Promise and whose native code
-    // is by default dispatched on the different thread than the JavaScript runtime runs on.
-    AsyncFunction("setValueAsync") { (value: String) in
-      // Send an event to JavaScript.
-      self.sendEvent("onChange", [
-        "value": value
-      ])
+    
+    AsyncFunction("initialize") { () in
+      self.bleManager?.initialize()
     }
-
-    // Enables the module to be used as a native view. Definition components that are accepted as part of the
-    // view definition: Prop, Events.
-    View(ExpoBleView.self) {
-      // Defines a setter for the `url` prop.
-      Prop("url") { (view: ExpoBleView, url: URL) in
-        if view.webView.url != url {
-          view.webView.load(URLRequest(url: url))
-        }
-      }
-
-      Events("onLoad")
+    
+    AsyncFunction("getState") { () -> String in
+      return self.bleManager?.getState().rawValue ?? BleState.unknown.rawValue
+    }
+    
+    AsyncFunction("requestPermissions") { () -> [String: Any] in
+      return self.bleManager?.requestPermissions() ?? [:]
+    }
+    
+    AsyncFunction("checkPermissions") { () -> [String: Any] in
+      return self.bleManager?.checkPermissions() ?? [:]
+    }
+    
+    AsyncFunction("startScan") { (options: [String: Any]) in
+      try self.bleManager?.startScan(options: options)
+    }
+    
+    AsyncFunction("stopScan") { () in
+      self.bleManager?.stopScan()
+    }
+    
+    AsyncFunction("connect") { (deviceId: String, options: [String: Any]) in
+      try await self.bleManager?.connect(deviceId: deviceId, options: options)
+    }
+    
+    AsyncFunction("disconnect") { (deviceId: String) in
+      self.bleManager?.disconnect(deviceId: deviceId)
+    }
+    
+    AsyncFunction("getConnectedDevices") { (serviceUUIDs: [String]?) -> [[String: Any]] in
+      return self.bleManager?.getConnectedDevices(serviceUUIDs: serviceUUIDs) ?? []
+    }
+    
+    AsyncFunction("discoverServices") { (deviceId: String) -> [[String: Any]] in
+      return try await self.bleManager?.discoverServices(deviceId: deviceId) ?? []
+    }
+    
+    AsyncFunction("enableBluetooth") { () in
+      // iOS doesn't support enabling Bluetooth programmatically
     }
   }
 }

@@ -1,5 +1,12 @@
-// Reexport the native module. On web, it will be resolved to ExpoBleModule.web.ts
-// and on native platforms to ExpoBleModule.ts
-export { default } from './ExpoBleModule';
-export { default as ExpoBleView } from './ExpoBleView';
-export * from  './ExpoBle.types';
+import { BleManager } from './BleManager';
+
+const bleManager = BleManager.getInstance();
+
+export { 
+  BleManager,
+  bleManager
+};
+
+export * from './ExpoBle.types';
+
+export default bleManager;

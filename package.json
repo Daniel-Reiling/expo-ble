@@ -5,11 +5,12 @@
   "main": "build/index.js",
   "types": "build/index.d.ts",
   "scripts": {
-    "build": "expo-module build",
-    "clean": "expo-module clean",
+    "build": "expo-module build && npm run build:plugin",
+    "build:plugin": "tsc --project plugin/tsconfig.json",
+    "clean": "expo-module clean && rm -rf plugin/build",
     "lint": "expo-module lint",
     "test": "expo-module test",
-    "prepare": "expo-module prepare",
+    "prepare": "expo-module prepare && npm run build:plugin",
     "prepublishOnly": "expo-module prepublishOnly",
     "expo-module": "expo-module",
     "open:ios": "xed example/ios",
@@ -30,6 +31,7 @@
   "homepage": "https://github.com/Daniel-Reiling/expo-ble#readme",
   "dependencies": {},
   "devDependencies": {
+    "@expo/config-plugins": "~8.0.0",
     "@types/react": "~19.0.0",
     "expo-module-scripts": "^4.1.10",
     "expo": "~53.0.0",

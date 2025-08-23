@@ -14,7 +14,8 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "expo.modules.ble.example"
+      "bundleIdentifier": "expo.modules.ble.example",
+      "appleTeamId": "9JJ8QWK363"
     },
     "android": {
       "adaptiveIcon": {
@@ -26,6 +27,16 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      [
+        "../app.plugin.js",
+        {
+          "bluetoothAlwaysUsageDescription": "This app uses Bluetooth to scan for and connect to BLE devices for demonstration purposes.",
+          "androidNeedsLocationPermission": true,
+          "iosBackgroundModes": false
+        }
+      ]
+    ]
   }
 }

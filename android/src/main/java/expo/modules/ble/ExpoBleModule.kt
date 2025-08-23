@@ -2,49 +2,87 @@ package expo.modules.ble
 
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.net.URL
+import expo.modules.kotlin.Promise
+import expo.modules.interfaces.permissions.PermissionsResponseListener
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 
-class ExpoBleModule : Module() {
-  // Each module class must implement the definition function. The definition consists of components
-  // that describes the module's functionality and behavior.
-  // See https://docs.expo.dev/modules/module-api for more details about available components.
+class ExpoBleModule : Module(), PermissionsResponseListener {
+  private val context get() = appContext.reactContext ?: throw IllegalStateException("React context is null")
+  private lateinit var bleManager: BleManager
+
   override fun definition() = ModuleDefinition {
-    // Sets the name of the module that JavaScript code will use to refer to the module. Takes a string as an argument.
-    // Can be inferred from module's class name, but it's recommended to set it explicitly for clarity.
-    // The module will be accessible from `requireNativeModule('ExpoBle')` in JavaScript.
     Name("ExpoBle")
 
-    // Sets constant properties on the module. Can take a dictionary or a closure that returns a dictionary.
-    Constants(
-      "PI" to Math.PI
+    Events(
+      "onStateChange",
+      "onDeviceFound", 
+      "onDeviceDisconnected",
+      "onDeviceConnected",
+      "onScanStarted",
+      "onScanStopped"
     )
 
-    // Defines event names that the module can send to JavaScript.
-    Events("onChange")
-
-    // Defines a JavaScript synchronous function that runs the native code on the JavaScript thread.
-    Function("hello") {
-      "Hello world! 👋"
+    OnCreate {
+      bleManager = BleManager(context, this@ExpoBleModule)
     }
 
-    // Defines a JavaScript function that always returns a Promise and whose native code
-    // is by default dispatched on the different thread than the JavaScript runtime runs on.
-    AsyncFunction("setValueAsync") { value: String ->
-      // Send an event to JavaScript.
-      sendEvent("onChange", mapOf(
-        "value" to value
-      ))
+    AsyncFunction("initialize") {
+      bleManager.initialize()
     }
 
-    // Enables the module to be used as a native view. Definition components that are accepted as part of
-    // the view definition: Prop, Events.
-    View(ExpoBleView::class) {
-      // Defines a setter for the `url` prop.
-      Prop("url") { view: ExpoBleView, url: URL ->
-        view.webView.loadUrl(url.toString())
-      }
-      // Defines an event that the view can send to JavaScript.
-      Events("onLoad")
+    AsyncFunction("getState") {
+      return@AsyncFunction bleManager.getState().value
     }
+
+    AsyncFunction("requestPermissions") { promise: Promise ->
+      bleManager.requestPermissions(promise)
+    }
+
+    AsyncFunction("checkPermissions") {
+      return@AsyncFunction bleManager.checkPermissions()
+    }
+
+    AsyncFunction("startScan") { options: Map<String, Any?> ->
+      bleManager.startScan(options)
+    }
+
+    AsyncFunction("stopScan") {
+      bleManager.stopScan()
+    }
+
+    AsyncFunction("connect") { deviceId: String, options: Map<String, Any?>, promise: Promise ->
+      bleManager.connect(deviceId, options, promise)
+    }
+
+    AsyncFunction("disconnect") { deviceId: String ->
+      bleManager.disconnect(deviceId)
+    }
+
+    AsyncFunction("getConnectedDevices") { serviceUUIDs: List<String>? ->
+      return@AsyncFunction bleManager.getConnectedDevices(serviceUUIDs)
+    }
+
+    AsyncFunction("discoverServices") { deviceId: String, promise: Promise ->
+      bleManager.discoverServices(deviceId, promise)
+    }
+
+    AsyncFunction("enableBluetooth") {
+      bleManager.enableBluetooth()
+    }
+
+    OnDestroy {
+      bleManager.destroy()
+    }
+  }
+  
+  override fun onPermissionResult(permissions: Array<String>, grantResults: IntArray) {
+    bleManager.onRequestPermissionsResult(
+      BleManager.REQUEST_CODE_BLE_PERMISSIONS,
+      permissions,
+      grantResults
+    )
   }
 }

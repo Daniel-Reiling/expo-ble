@@ -1,19 +1,88 @@
-import type { StyleProp, ViewStyle } from 'react-native';
+export enum BleState {
+  Unknown = 'unknown',
+  Resetting = 'resetting',
+  Unsupported = 'unsupported',
+  Unauthorized = 'unauthorized',
+  PoweredOff = 'poweredOff',
+  PoweredOn = 'poweredOn'
+}
 
-export type OnLoadEventPayload = {
-  url: string;
-};
+export enum ConnectionState {
+  Disconnected = 'disconnected',
+  Connecting = 'connecting',
+  Connected = 'connected',
+  Disconnecting = 'disconnecting'
+}
 
-export type ExpoBleModuleEvents = {
-  onChange: (params: ChangeEventPayload) => void;
-};
+export enum BleErrorCode {
+  BluetoothUnauthorized = 'BLUETOOTH_UNAUTHORIZED',
+  BluetoothPoweredOff = 'BLUETOOTH_POWERED_OFF',
+  BluetoothUnsupported = 'BLUETOOTH_UNSUPPORTED',
+  DeviceNotFound = 'DEVICE_NOT_FOUND',
+  DeviceDisconnected = 'DEVICE_DISCONNECTED',
+  InvalidUUID = 'INVALID_UUID',
+  OperationCancelled = 'OPERATION_CANCELLED',
+  OperationTimeout = 'OPERATION_TIMEOUT',
+  UnknownError = 'UNKNOWN_ERROR'
+}
 
-export type ChangeEventPayload = {
-  value: string;
-};
+export interface ScanOptions {
+  serviceUUIDs?: string[];
+  allowDuplicates?: boolean;
+  scanMode?: 'lowPower' | 'balanced' | 'lowLatency';
+  callbackType?: 'allMatches' | 'firstMatch' | 'matchLost';
+  legacy?: boolean;
+  timeout?: number;
+}
 
-export type ExpoBleViewProps = {
-  url: string;
-  onLoad: (event: { nativeEvent: OnLoadEventPayload }) => void;
-  style?: StyleProp<ViewStyle>;
-};
+export interface ConnectionOptions {
+  autoConnect?: boolean;
+  timeout?: number;
+  requestMTU?: number;
+  priority?: 'high' | 'balanced' | 'lowPower';
+}
+
+export interface PermissionResponse {
+  granted: boolean;
+  canAskAgain: boolean;
+  status: PermissionStatus;
+}
+
+export interface PermissionStatus {
+  bluetooth: 'granted' | 'denied' | 'undetermined';
+  location?: 'granted' | 'denied' | 'undetermined';
+}
+
+export interface AdvertisementData {
+  localName?: string;
+  manufacturerData?: { [key: number]: number[] };
+  serviceUUIDs?: string[];
+  serviceData?: { [key: string]: number[] };
+  txPowerLevel?: number;
+  isConnectable?: boolean;
+}
+
+export interface NativeDevice {
+  id: string;
+  name?: string;
+  rssi?: number;
+  advertisementData?: AdvertisementData;
+  connectionState?: ConnectionState;
+}
+
+export type BleEventType = 
+  | 'stateChange' 
+  | 'deviceFound' 
+  | 'deviceDisconnected'
+  | 'deviceConnected'
+  | 'scanStarted'
+  | 'scanStopped';
+
+export interface BleEvent<T = any> {
+  type: BleEventType;
+  data: T;
+  timestamp: number;
+}
+
+export type EventListener<T = any> = (event: T) => void;
+export type UnsubscribeFn = () => void;
