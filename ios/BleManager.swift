@@ -10,13 +10,49 @@ enum BleState: String {
   case poweredOn = "poweredOn"
 }
 
-class BleManager: NSObject {
+// Service discovery state management
+struct ServiceDiscoveryState {
+  let continuation: CheckedContinuation<[[String: Any]], Error>
+  var serviceResults: [[String: Any]] = []
+  var pendingServices: Int
+  var completedServices: Int = 0
+}
+
+// Characteristic operation state management
+struct CharacteristicOperation {
+  let readContinuation: CheckedContinuation<[Int], Error>?
+  let writeContinuation: CheckedContinuation<Void, Error>?
+  let notifyContinuation: CheckedContinuation<Void, Error>?
+  
+  init(readContinuation: CheckedContinuation<[Int], Error>) {
+    self.readContinuation = readContinuation
+    self.writeContinuation = nil
+    self.notifyContinuation = nil
+  }
+  
+  init(writeContinuation: CheckedContinuation<Void, Error>) {
+    self.readContinuation = nil
+    self.writeContinuation = writeContinuation
+    self.notifyContinuation = nil
+  }
+  
+  init(notifyContinuation: CheckedContinuation<Void, Error>) {
+    self.readContinuation = nil
+    self.writeContinuation = nil
+    self.notifyContinuation = notifyContinuation
+  }
+}
+
+class BleManager: NSObject, @unchecked Sendable {
   private weak var module: ExpoBleModule?
   private var centralManager: CBCentralManager?
   private var discoveredDevices: [String: CBPeripheral] = [:]
   private var isScanning = false
   private var scanTimer: Timer?
   private var connectionContinuations: [String: CheckedContinuation<Void, Error>] = [:]
+  private var serviceDiscoveryStates: [String: ServiceDiscoveryState] = [:]
+  private var characteristicOperations: [String: CharacteristicOperation] = [:]
+  private let stateQueue = DispatchQueue(label: "com.expo.ble.stateQueue", attributes: .concurrent)
   
   init(module: ExpoBleModule) {
     self.module = module
@@ -112,7 +148,12 @@ class BleManager: NSObject {
   func connect(deviceId: String, options: [String: Any]) async throws {
     print("ExpoBle: Attempting to connect to device: \(deviceId)")
     
-    guard let peripheral = discoveredDevices[deviceId] else {
+    var peripheral: CBPeripheral?
+    stateQueue.sync {
+      peripheral = discoveredDevices[deviceId]
+    }
+    
+    guard let peripheral = peripheral else {
       print("ExpoBle: Device not found: \(deviceId)")
       throw NSError(domain: "ExpoBle", code: 2, userInfo: [NSLocalizedDescriptionKey: "Device not found"])
     }
@@ -124,8 +165,10 @@ class BleManager: NSObject {
       let deviceId = peripheral.identifier.uuidString
       print("ExpoBle: Connection timeout set to: \(timeout) seconds")
       
-      // Store continuation in our dictionary
-      connectionContinuations[deviceId] = continuation
+      // Store continuation in our dictionary with thread safety
+      stateQueue.async(flags: .barrier) {
+        self.connectionContinuations[deviceId] = continuation
+      }
       print("ExpoBle: Continuation stored for peripheral: \(deviceId)")
       
       centralManager?.connect(peripheral, options: nil)
@@ -138,7 +181,12 @@ class BleManager: NSObject {
           return 
         }
         
-        guard let peripheral = self.discoveredDevices[deviceId] else {
+        var peripheral: CBPeripheral?
+        self.stateQueue.sync {
+          peripheral = self.discoveredDevices[deviceId]
+        }
+        
+        guard let peripheral = peripheral else {
           print("ExpoBle: Timeout handler - peripheral not found")
           return
         }
@@ -151,12 +199,14 @@ class BleManager: NSObject {
           self.centralManager?.cancelPeripheralConnection(peripheral)
           
           // Check if continuation is still valid before resuming
-          if let continuation = self.connectionContinuations[deviceId] {
-            print("ExpoBle: Resuming continuation with timeout error")
-            continuation.resume(throwing: NSError(domain: "ExpoBle", code: 3, userInfo: [NSLocalizedDescriptionKey: "Connection timeout"]))
-            self.connectionContinuations.removeValue(forKey: deviceId)
-          } else {
-            print("ExpoBle: No continuation to resume in timeout handler")
+          self.stateQueue.async(flags: .barrier) {
+            if let continuation = self.connectionContinuations[deviceId] {
+              print("ExpoBle: Resuming continuation with timeout error")
+              continuation.resume(throwing: NSError(domain: "ExpoBle", code: 3, userInfo: [NSLocalizedDescriptionKey: "Connection timeout"]))
+              self.connectionContinuations.removeValue(forKey: deviceId)
+            } else {
+              print("ExpoBle: No continuation to resume in timeout handler")
+            }
           }
         } else {
           print("ExpoBle: Timeout handler - device not in connecting state, no action needed")
@@ -166,14 +216,23 @@ class BleManager: NSObject {
   }
   
   func disconnect(deviceId: String) {
-    guard let peripheral = discoveredDevices[deviceId] else { return }
+    var peripheral: CBPeripheral?
+    stateQueue.sync {
+      peripheral = discoveredDevices[deviceId]
+    }
+    guard let peripheral = peripheral else { return }
     centralManager?.cancelPeripheralConnection(peripheral)
   }
   
   func discoverServices(deviceId: String) async throws -> [[String: Any]] {
     print("ExpoBle: Discovering services for device: \(deviceId)")
     
-    guard let peripheral = discoveredDevices[deviceId] else {
+    var peripheral: CBPeripheral?
+    stateQueue.sync {
+      peripheral = discoveredDevices[deviceId]
+    }
+    
+    guard let peripheral = peripheral else {
       print("ExpoBle: Device not found for service discovery: \(deviceId)")
       throw NSError(domain: "ExpoBle", code: 2, userInfo: [NSLocalizedDescriptionKey: "Device not found"])
     }
@@ -184,8 +243,16 @@ class BleManager: NSObject {
     }
     
     return try await withCheckedThrowingContinuation { continuation in
-      // Store continuation for service discovery
-      objc_setAssociatedObject(peripheral, "serviceDiscoveryContinuation", continuation, .OBJC_ASSOCIATION_RETAIN)
+      // Create discovery state with placeholder pending services count
+      // This will be updated when services are discovered
+      let state = ServiceDiscoveryState(
+        continuation: continuation,
+        serviceResults: [],
+        pendingServices: 0
+      )
+      stateQueue.async(flags: .barrier) {
+        self.serviceDiscoveryStates[deviceId] = state
+      }
       
       // Set delegate and discover services
       peripheral.delegate = self
@@ -251,7 +318,9 @@ extension BleManager: CBCentralManagerDelegate {
   }
   
   func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String : Any], rssi RSSI: NSNumber) {
-    discoveredDevices[peripheral.identifier.uuidString] = peripheral
+    stateQueue.async(flags: .barrier) {
+      self.discoveredDevices[peripheral.identifier.uuidString] = peripheral
+    }
     
     var device = deviceToDictionary(peripheral)
     device["rssi"] = RSSI.intValue
@@ -283,12 +352,14 @@ extension BleManager: CBCentralManagerDelegate {
       "deviceId": deviceId
     ])
     
-    if let continuation = connectionContinuations[deviceId] {
-      print("ExpoBle: Resuming connection continuation")
-      continuation.resume()
-      connectionContinuations.removeValue(forKey: deviceId)
-    } else {
-      print("ExpoBle: No continuation found for connected device: \(deviceId)")
+    stateQueue.async(flags: .barrier) {
+      if let continuation = self.connectionContinuations[deviceId] {
+        print("ExpoBle: Resuming connection continuation")
+        continuation.resume()
+        self.connectionContinuations.removeValue(forKey: deviceId)
+      } else {
+        print("ExpoBle: No continuation found for connected device: \(deviceId)")
+      }
     }
   }
   
@@ -296,12 +367,14 @@ extension BleManager: CBCentralManagerDelegate {
     let deviceId = peripheral.identifier.uuidString
     print("ExpoBle: Failed to connect to device: \(deviceId), error: \(String(describing: error))")
     
-    if let continuation = connectionContinuations[deviceId] {
-      print("ExpoBle: Resuming continuation with connection failure")
-      continuation.resume(throwing: error ?? NSError(domain: "ExpoBle", code: 4, userInfo: [NSLocalizedDescriptionKey: "Failed to connect"]))
-      connectionContinuations.removeValue(forKey: deviceId)
-    } else {
-      print("ExpoBle: No continuation found for failed connection: \(deviceId)")
+    stateQueue.async(flags: .barrier) {
+      if let continuation = self.connectionContinuations[deviceId] {
+        print("ExpoBle: Resuming continuation with connection failure")
+        continuation.resume(throwing: error ?? NSError(domain: "ExpoBle", code: 4, userInfo: [NSLocalizedDescriptionKey: "Failed to connect"]))
+        self.connectionContinuations.removeValue(forKey: deviceId)
+      } else {
+        print("ExpoBle: No continuation found for failed connection: \(deviceId)")
+      }
     }
   }
   
@@ -315,42 +388,55 @@ extension BleManager: CBCentralManagerDelegate {
 
 extension BleManager: CBPeripheralDelegate {
   func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-    print("ExpoBle: Services discovered for peripheral: \(peripheral.identifier.uuidString)")
+    let deviceId = peripheral.identifier.uuidString
+    print("ExpoBle: Services discovered for peripheral: \(deviceId)")
     
     if let error = error {
       print("ExpoBle: Service discovery error: \(error)")
-      if let continuation = objc_getAssociatedObject(peripheral, "serviceDiscoveryContinuation") as? CheckedContinuation<[[String: Any]], Error> {
-        continuation.resume(throwing: error)
-        objc_setAssociatedObject(peripheral, "serviceDiscoveryContinuation", nil, .OBJC_ASSOCIATION_RETAIN)
+      stateQueue.async(flags: .barrier) {
+        if let state = self.serviceDiscoveryStates[deviceId] {
+          state.continuation.resume(throwing: error)
+          self.serviceDiscoveryStates.removeValue(forKey: deviceId)
+        }
       }
       return
     }
     
     guard let services = peripheral.services else {
       print("ExpoBle: No services found")
-      if let continuation = objc_getAssociatedObject(peripheral, "serviceDiscoveryContinuation") as? CheckedContinuation<[[String: Any]], Error> {
-        continuation.resume(returning: [])
-        objc_setAssociatedObject(peripheral, "serviceDiscoveryContinuation", nil, .OBJC_ASSOCIATION_RETAIN)
+      stateQueue.async(flags: .barrier) {
+        if let state = self.serviceDiscoveryStates[deviceId] {
+          state.continuation.resume(returning: [])
+          self.serviceDiscoveryStates.removeValue(forKey: deviceId)
+        }
       }
       return
     }
     
-    var discoveredCharacteristics = 0
     let totalServices = services.count
-    var serviceResults: [[String: Any]] = []
     
     if totalServices == 0 {
-      if let continuation = objc_getAssociatedObject(peripheral, "serviceDiscoveryContinuation") as? CheckedContinuation<[[String: Any]], Error> {
-        continuation.resume(returning: [])
-        objc_setAssociatedObject(peripheral, "serviceDiscoveryContinuation", nil, .OBJC_ASSOCIATION_RETAIN)
+      stateQueue.async(flags: .barrier) {
+        if let state = self.serviceDiscoveryStates[deviceId] {
+          state.continuation.resume(returning: [])
+          self.serviceDiscoveryStates.removeValue(forKey: deviceId)
+        }
       }
       return
     }
     
-    // Store service results array on the peripheral
-    objc_setAssociatedObject(peripheral, "serviceResults", serviceResults, .OBJC_ASSOCIATION_RETAIN)
-    objc_setAssociatedObject(peripheral, "discoveredCharacteristics", 0, .OBJC_ASSOCIATION_RETAIN)
-    objc_setAssociatedObject(peripheral, "totalServices", totalServices, .OBJC_ASSOCIATION_RETAIN)
+    // Create or update the discovery state
+    stateQueue.async(flags: .barrier) {
+      if var existingState = self.serviceDiscoveryStates[deviceId] {
+        // Update existing state with service count
+        existingState.pendingServices = totalServices
+        self.serviceDiscoveryStates[deviceId] = existingState
+      } else {
+        // This shouldn't happen, but handle it gracefully
+        print("ExpoBle: Warning - no continuation found for service discovery")
+        return
+      }
+    }
     
     // Discover characteristics for each service
     for service in services {
@@ -360,11 +446,12 @@ extension BleManager: CBPeripheralDelegate {
   }
   
   func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+    let deviceId = peripheral.identifier.uuidString
     print("ExpoBle: Characteristics discovered for service: \(service.uuid.uuidString)")
     
     if let error = error {
       print("ExpoBle: Characteristic discovery error: \(error)")
-      return
+      // Continue with other services even if one fails
     }
     
     var serviceInfo: [String: Any] = [
@@ -376,7 +463,7 @@ extension BleManager: CBPeripheralDelegate {
     
     if let characteristics = service.characteristics {
       for characteristic in characteristics {
-        var charInfo: [String: Any] = [
+        let charInfo: [String: Any] = [
           "uuid": characteristic.uuid.uuidString,
           "properties": characteristicPropertiesToDict(characteristic.properties)
         ]
@@ -386,24 +473,24 @@ extension BleManager: CBPeripheralDelegate {
     
     serviceInfo["characteristics"] = characteristicsInfo
     
-    // Update the stored results
-    var serviceResults = objc_getAssociatedObject(peripheral, "serviceResults") as? [[String: Any]] ?? []
-    serviceResults.append(serviceInfo)
-    objc_setAssociatedObject(peripheral, "serviceResults", serviceResults, .OBJC_ASSOCIATION_RETAIN)
-    
-    let discoveredCharacteristics = (objc_getAssociatedObject(peripheral, "discoveredCharacteristics") as? Int ?? 0) + 1
-    let totalServices = objc_getAssociatedObject(peripheral, "totalServices") as? Int ?? 0
-    objc_setAssociatedObject(peripheral, "discoveredCharacteristics", discoveredCharacteristics, .OBJC_ASSOCIATION_RETAIN)
-    
-    // Check if we've discovered all characteristics
-    if discoveredCharacteristics >= totalServices {
-      print("ExpoBle: All characteristics discovered, returning results")
-      if let continuation = objc_getAssociatedObject(peripheral, "serviceDiscoveryContinuation") as? CheckedContinuation<[[String: Any]], Error> {
-        continuation.resume(returning: serviceResults)
-        objc_setAssociatedObject(peripheral, "serviceDiscoveryContinuation", nil, .OBJC_ASSOCIATION_RETAIN)
-        objc_setAssociatedObject(peripheral, "serviceResults", nil, .OBJC_ASSOCIATION_RETAIN)
-        objc_setAssociatedObject(peripheral, "discoveredCharacteristics", nil, .OBJC_ASSOCIATION_RETAIN)
-        objc_setAssociatedObject(peripheral, "totalServices", nil, .OBJC_ASSOCIATION_RETAIN)
+    // Update the state with thread safety
+    stateQueue.async(flags: .barrier) {
+      guard var state = self.serviceDiscoveryStates[deviceId] else {
+        print("ExpoBle: Warning - no discovery state found for device: \(deviceId)")
+        return
+      }
+      
+      state.serviceResults.append(serviceInfo)
+      state.completedServices += 1
+      
+      // Check if we've discovered all characteristics
+      if state.completedServices >= state.pendingServices {
+        print("ExpoBle: All characteristics discovered, returning results")
+        state.continuation.resume(returning: state.serviceResults)
+        self.serviceDiscoveryStates.removeValue(forKey: deviceId)
+      } else {
+        // Update the state for the next callback
+        self.serviceDiscoveryStates[deviceId] = state
       }
     }
   }
@@ -419,5 +506,205 @@ extension BleManager: CBPeripheralDelegate {
       "extendedProperties": properties.contains(.extendedProperties),
       "authenticatedSignedWrites": properties.contains(.authenticatedSignedWrites)
     ]
+  }
+  
+  // MARK: - Characteristic Operations
+  
+  func readCharacteristic(deviceId: String, serviceUUID: String, characteristicUUID: String) async throws -> [Int] {
+    guard let peripheral = discoveredDevices[deviceId] else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Device not found"])
+    }
+    
+    guard peripheral.state == .connected else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Device not connected"])
+    }
+    
+    guard let service = peripheral.services?.first(where: { $0.uuid.uuidString.lowercased() == serviceUUID.lowercased() }),
+          let characteristic = service.characteristics?.first(where: { $0.uuid.uuidString.lowercased() == characteristicUUID.lowercased() }) else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Service or characteristic not found"])
+    }
+    
+    guard characteristic.properties.contains(.read) else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Characteristic is not readable"])
+    }
+    
+    return try await withCheckedThrowingContinuation { continuation in
+      // Store the continuation for the read operation
+      let key = "\(deviceId)-\(serviceUUID)-\(characteristicUUID)-read"
+      stateQueue.async(flags: .barrier) {
+        self.characteristicOperations[key] = CharacteristicOperation(readContinuation: continuation)
+      }
+      
+      peripheral.readValue(for: characteristic)
+    }
+  }
+  
+  func writeCharacteristic(deviceId: String, serviceUUID: String, characteristicUUID: String, value: [Int], options: [String: Any]?) async throws {
+    guard let peripheral = discoveredDevices[deviceId] else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Device not found"])
+    }
+    
+    guard peripheral.state == .connected else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Device not connected"])
+    }
+    
+    guard let service = peripheral.services?.first(where: { $0.uuid.uuidString.lowercased() == serviceUUID.lowercased() }),
+          let characteristic = service.characteristics?.first(where: { $0.uuid.uuidString.lowercased() == characteristicUUID.lowercased() }) else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Service or characteristic not found"])
+    }
+    
+    let withResponse = options?["withResponse"] as? Bool ?? true
+    let writeType: CBCharacteristicWriteType = withResponse ? .withResponse : .withoutResponse
+    
+    if writeType == .withResponse && !characteristic.properties.contains(.write) {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Characteristic does not support write with response"])
+    } else if writeType == .withoutResponse && !characteristic.properties.contains(.writeWithoutResponse) {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Characteristic does not support write without response"])
+    }
+    
+    let data = Data(value.map { UInt8($0) })
+    
+    if writeType == .withResponse {
+      return try await withCheckedThrowingContinuation { continuation in
+        // Store the continuation for the write operation
+        let key = "\(deviceId)-\(serviceUUID)-\(characteristicUUID)-write"
+        stateQueue.async(flags: .barrier) {
+          self.characteristicOperations[key] = CharacteristicOperation(writeContinuation: continuation)
+        }
+        
+        peripheral.writeValue(data, for: characteristic, type: writeType)
+      }
+    } else {
+      // Write without response doesn't need to wait
+      peripheral.writeValue(data, for: characteristic, type: writeType)
+    }
+  }
+  
+  func subscribeToCharacteristic(deviceId: String, serviceUUID: String, characteristicUUID: String) async throws {
+    guard let peripheral = discoveredDevices[deviceId] else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Device not found"])
+    }
+    
+    guard peripheral.state == .connected else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Device not connected"])
+    }
+    
+    guard let service = peripheral.services?.first(where: { $0.uuid.uuidString.lowercased() == serviceUUID.lowercased() }),
+          let characteristic = service.characteristics?.first(where: { $0.uuid.uuidString.lowercased() == characteristicUUID.lowercased() }) else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Service or characteristic not found"])
+    }
+    
+    guard characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate) else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Characteristic does not support notifications"])
+    }
+    
+    return try await withCheckedThrowingContinuation { continuation in
+      // Store the continuation for the subscribe operation
+      let key = "\(deviceId)-\(serviceUUID)-\(characteristicUUID)-notify"
+      stateQueue.async(flags: .barrier) {
+        self.characteristicOperations[key] = CharacteristicOperation(notifyContinuation: continuation)
+      }
+      
+      peripheral.setNotifyValue(true, for: characteristic)
+    }
+  }
+  
+  func unsubscribeFromCharacteristic(deviceId: String, serviceUUID: String, characteristicUUID: String) async throws {
+    guard let peripheral = discoveredDevices[deviceId] else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Device not found"])
+    }
+    
+    guard let service = peripheral.services?.first(where: { $0.uuid.uuidString.lowercased() == serviceUUID.lowercased() }),
+          let characteristic = service.characteristics?.first(where: { $0.uuid.uuidString.lowercased() == characteristicUUID.lowercased() }) else {
+      throw NSError(domain: "ExpoBle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Service or characteristic not found"])
+    }
+    
+    peripheral.setNotifyValue(false, for: characteristic)
+  }
+  
+  // MARK: - Characteristic Value Updates
+  
+  func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+    let deviceId = peripheral.identifier.uuidString
+    let serviceUUID = characteristic.service?.uuid.uuidString ?? ""
+    let characteristicUUID = characteristic.uuid.uuidString
+    
+    if let error = error {
+      print("ExpoBle: Error updating value for characteristic: \(error)")
+      
+      // Check if this was a read operation
+      let readKey = "\(deviceId)-\(serviceUUID)-\(characteristicUUID)-read"
+      stateQueue.async(flags: .barrier) {
+        if let operation = self.characteristicOperations[readKey] {
+          operation.readContinuation?.resume(throwing: error)
+          self.characteristicOperations.removeValue(forKey: readKey)
+        }
+      }
+      return
+    }
+    
+    guard let value = characteristic.value else { return }
+    let byteArray = Array(value).map { Int($0) }
+    
+    // Check if this was a read operation
+    let readKey = "\(deviceId)-\(serviceUUID)-\(characteristicUUID)-read"
+    var wasReadOperation = false
+    
+    stateQueue.sync {
+      if let operation = self.characteristicOperations[readKey] {
+        wasReadOperation = true
+        operation.readContinuation?.resume(returning: byteArray)
+      }
+    }
+    
+    if wasReadOperation {
+      stateQueue.async(flags: .barrier) {
+        self.characteristicOperations.removeValue(forKey: readKey)
+      }
+    } else {
+      // This is a notification/indication update
+      module?.sendEvent("onCharacteristicValueUpdate", [
+        "deviceId": deviceId,
+        "serviceUUID": serviceUUID,
+        "characteristicUUID": characteristicUUID,
+        "value": byteArray
+      ])
+    }
+  }
+  
+  func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+    let deviceId = peripheral.identifier.uuidString
+    let serviceUUID = characteristic.service?.uuid.uuidString ?? ""
+    let characteristicUUID = characteristic.uuid.uuidString
+    let writeKey = "\(deviceId)-\(serviceUUID)-\(characteristicUUID)-write"
+    
+    stateQueue.async(flags: .barrier) {
+      if let operation = self.characteristicOperations[writeKey] {
+        if let error = error {
+          operation.writeContinuation?.resume(throwing: error)
+        } else {
+          operation.writeContinuation?.resume()
+        }
+        self.characteristicOperations.removeValue(forKey: writeKey)
+      }
+    }
+  }
+  
+  func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+    let deviceId = peripheral.identifier.uuidString
+    let serviceUUID = characteristic.service?.uuid.uuidString ?? ""
+    let characteristicUUID = characteristic.uuid.uuidString
+    let notifyKey = "\(deviceId)-\(serviceUUID)-\(characteristicUUID)-notify"
+    
+    stateQueue.async(flags: .barrier) {
+      if let operation = self.characteristicOperations[notifyKey] {
+        if let error = error {
+          operation.notifyContinuation?.resume(throwing: error)
+        } else {
+          operation.notifyContinuation?.resume()
+        }
+        self.characteristicOperations.removeValue(forKey: notifyKey)
+      }
+    }
   }
 }

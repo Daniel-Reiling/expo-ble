@@ -23,7 +23,18 @@ export enum BleErrorCode {
   InvalidUUID = 'INVALID_UUID',
   OperationCancelled = 'OPERATION_CANCELLED',
   OperationTimeout = 'OPERATION_TIMEOUT',
-  UnknownError = 'UNKNOWN_ERROR'
+  UnknownError = 'UNKNOWN_ERROR',
+  CharacteristicNotFound = 'CHARACTERISTIC_NOT_FOUND',
+  ServiceNotFound = 'SERVICE_NOT_FOUND',
+  DescriptorNotFound = 'DESCRIPTOR_NOT_FOUND',
+  CharacteristicNotReadable = 'CHARACTERISTIC_NOT_READABLE',
+  CharacteristicNotWritable = 'CHARACTERISTIC_NOT_WRITABLE',
+  CharacteristicNotNotifiable = 'CHARACTERISTIC_NOT_NOTIFIABLE'
+}
+
+export enum CharacteristicWriteType {
+  WithResponse = 'withResponse',
+  WithoutResponse = 'withoutResponse'
 }
 
 export interface ScanOptions {
@@ -70,13 +81,48 @@ export interface NativeDevice {
   connectionState?: ConnectionState;
 }
 
+export interface CharacteristicProperties {
+  read: boolean;
+  write: boolean;
+  writeWithoutResponse: boolean;
+  notify: boolean;
+  indicate: boolean;
+  broadcast: boolean;
+  extendedProperties: boolean;
+  authenticatedSignedWrites: boolean;
+}
+
+export interface CharacteristicInfo {
+  uuid: string;
+  properties: CharacteristicProperties;
+}
+
+export interface ServiceInfo {
+  uuid: string;
+  isPrimary: boolean;
+  characteristics: CharacteristicInfo[];
+}
+
+export interface CharacteristicValueUpdate {
+  deviceId: string;
+  serviceUUID: string;
+  characteristicUUID: string;
+  value: number[];
+}
+
+export interface CharacteristicWriteOptions {
+  type?: CharacteristicWriteType;
+  withResponse?: boolean;
+}
+
 export type BleEventType = 
   | 'stateChange' 
   | 'deviceFound' 
   | 'deviceDisconnected'
   | 'deviceConnected'
   | 'scanStarted'
-  | 'scanStopped';
+  | 'scanStopped'
+  | 'characteristicValueUpdate';
 
 export interface BleEvent<T = any> {
   type: BleEventType;

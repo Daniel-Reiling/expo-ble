@@ -22,7 +22,8 @@ class ExpoBleModule : Module(), PermissionsResponseListener {
       "onDeviceDisconnected",
       "onDeviceConnected",
       "onScanStarted",
-      "onScanStopped"
+      "onScanStopped",
+      "onCharacteristicValueUpdate"
     )
 
     OnCreate {
@@ -71,6 +72,22 @@ class ExpoBleModule : Module(), PermissionsResponseListener {
 
     AsyncFunction("enableBluetooth") {
       bleManager.enableBluetooth()
+    }
+    
+    AsyncFunction("readCharacteristic") { deviceId: String, serviceUUID: String, characteristicUUID: String, promise: Promise ->
+      bleManager.readCharacteristic(deviceId, serviceUUID, characteristicUUID, promise)
+    }
+    
+    AsyncFunction("writeCharacteristic") { deviceId: String, serviceUUID: String, characteristicUUID: String, value: List<Int>, options: Map<String, Any>?, promise: Promise ->
+      bleManager.writeCharacteristic(deviceId, serviceUUID, characteristicUUID, value, options, promise)
+    }
+    
+    AsyncFunction("subscribeToCharacteristic") { deviceId: String, serviceUUID: String, characteristicUUID: String, promise: Promise ->
+      bleManager.subscribeToCharacteristic(deviceId, serviceUUID, characteristicUUID, promise)
+    }
+    
+    AsyncFunction("unsubscribeFromCharacteristic") { deviceId: String, serviceUUID: String, characteristicUUID: String, promise: Promise ->
+      bleManager.unsubscribeFromCharacteristic(deviceId, serviceUUID, characteristicUUID, promise)
     }
 
     OnDestroy {

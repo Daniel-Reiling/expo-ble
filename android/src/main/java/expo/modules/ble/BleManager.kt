@@ -37,7 +37,11 @@ class BleManager(
     private var isScanning = false
     private val discoveredDevices = mutableMapOf<String, BluetoothDevice>()
     private val gattConnections = mutableMapOf<String, BluetoothGatt>()
+    private val gattMap: Map<String, BluetoothGatt> get() = gattConnections
     private val serviceDiscoveryPromises = mutableMapOf<String, Promise>()
+    private val characteristicReadPromises = mutableMapOf<String, Promise>()
+    private val characteristicWritePromises = mutableMapOf<String, Promise>()
+    private val descriptorWritePromises = mutableMapOf<String, Promise>()
     private val handler = Handler(Looper.getMainLooper())
     private var scanCallback: ScanCallback? = null
     private var scanTimeoutRunnable: Runnable? = null
@@ -391,6 +395,90 @@ class BleManager(
                 serviceDiscoveryPromises.remove(deviceId)
                 promise.resolve(serviceList)
             }
+            
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                status: Int
+            ) {
+                val key = getCharacteristicKey(
+                    deviceId,
+                    characteristic.service.uuid.toString(),
+                    characteristic.uuid.toString()
+                )
+                val promise = characteristicReadPromises[key]
+                
+                if (promise != null) {
+                    characteristicReadPromises.remove(key)
+                    
+                    if (status == BluetoothGatt.GATT_SUCCESS) {
+                        val value = characteristic.value.map { it.toInt() and 0xFF }
+                        promise.resolve(value)
+                    } else {
+                        promise.reject("READ_FAILED", "Characteristic read failed with status: $status", null)
+                    }
+                }
+            }
+            
+            override fun onCharacteristicWrite(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                status: Int
+            ) {
+                val key = getCharacteristicKey(
+                    deviceId,
+                    characteristic.service.uuid.toString(),
+                    characteristic.uuid.toString()
+                )
+                val promise = characteristicWritePromises[key]
+                
+                if (promise != null) {
+                    characteristicWritePromises.remove(key)
+                    
+                    if (status == BluetoothGatt.GATT_SUCCESS) {
+                        promise.resolve(null)
+                    } else {
+                        promise.reject("WRITE_FAILED", "Characteristic write failed with status: $status", null)
+                    }
+                }
+            }
+            
+            override fun onCharacteristicChanged(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic
+            ) {
+                val value = characteristic.value.map { it.toInt() and 0xFF }
+                
+                module.sendEvent("onCharacteristicValueUpdate", mapOf(
+                    "deviceId" to deviceId,
+                    "serviceUUID" to characteristic.service.uuid.toString(),
+                    "characteristicUUID" to characteristic.uuid.toString(),
+                    "value" to value
+                ))
+            }
+            
+            override fun onDescriptorWrite(
+                gatt: BluetoothGatt,
+                descriptor: BluetoothGattDescriptor,
+                status: Int
+            ) {
+                val key = getCharacteristicKey(
+                    deviceId,
+                    descriptor.characteristic.service.uuid.toString(),
+                    descriptor.characteristic.uuid.toString()
+                )
+                val promise = descriptorWritePromises[key]
+                
+                if (promise != null) {
+                    descriptorWritePromises.remove(key)
+                    
+                    if (status == BluetoothGatt.GATT_SUCCESS) {
+                        promise.resolve(null)
+                    } else {
+                        promise.reject("DESCRIPTOR_WRITE_FAILED", "Descriptor write failed with status: $status", null)
+                    }
+                }
+            }
         }
     }
 
@@ -414,5 +502,192 @@ class BleManager(
             "extendedProperties" to (properties and BluetoothGattCharacteristic.PROPERTY_EXTENDED_PROPS != 0),
             "authenticatedSignedWrites" to (properties and BluetoothGattCharacteristic.PROPERTY_SIGNED_WRITE != 0)
         )
+    }
+    
+    // Characteristic Operations
+    
+    fun readCharacteristic(deviceId: String, serviceUUID: String, characteristicUUID: String, promise: Promise) {
+        val gatt = gattMap[deviceId]
+        if (gatt == null) {
+            promise.reject("DEVICE_NOT_FOUND", "Device not found or not connected", null)
+            return
+        }
+        
+        val service = gatt.getService(UUID.fromString(serviceUUID))
+        if (service == null) {
+            promise.reject("SERVICE_NOT_FOUND", "Service not found", null)
+            return
+        }
+        
+        val characteristic = service.getCharacteristic(UUID.fromString(characteristicUUID))
+        if (characteristic == null) {
+            promise.reject("CHARACTERISTIC_NOT_FOUND", "Characteristic not found", null)
+            return
+        }
+        
+        if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_READ == 0) {
+            promise.reject("CHARACTERISTIC_NOT_READABLE", "Characteristic is not readable", null)
+            return
+        }
+        
+        // Store the promise for later resolution
+        characteristicReadPromises[getCharacteristicKey(deviceId, serviceUUID, characteristicUUID)] = promise
+        
+        if (!gatt.readCharacteristic(characteristic)) {
+            characteristicReadPromises.remove(getCharacteristicKey(deviceId, serviceUUID, characteristicUUID))
+            promise.reject("READ_FAILED", "Failed to initiate characteristic read", null)
+        }
+    }
+    
+    fun writeCharacteristic(
+        deviceId: String, 
+        serviceUUID: String, 
+        characteristicUUID: String, 
+        value: List<Int>, 
+        options: Map<String, Any>?,
+        promise: Promise
+    ) {
+        val gatt = gattMap[deviceId]
+        if (gatt == null) {
+            promise.reject("DEVICE_NOT_FOUND", "Device not found or not connected", null)
+            return
+        }
+        
+        val service = gatt.getService(UUID.fromString(serviceUUID))
+        if (service == null) {
+            promise.reject("SERVICE_NOT_FOUND", "Service not found", null)
+            return
+        }
+        
+        val characteristic = service.getCharacteristic(UUID.fromString(characteristicUUID))
+        if (characteristic == null) {
+            promise.reject("CHARACTERISTIC_NOT_FOUND", "Characteristic not found", null)
+            return
+        }
+        
+        val withResponse = options?.get("withResponse") as? Boolean ?: true
+        val writeType = if (withResponse) {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        } else {
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        }
+        
+        // Check if the characteristic supports the requested write type
+        if (withResponse && characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0) {
+            promise.reject("CHARACTERISTIC_NOT_WRITABLE", "Characteristic does not support write with response", null)
+            return
+        } else if (!withResponse && characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE == 0) {
+            promise.reject("CHARACTERISTIC_NOT_WRITABLE", "Characteristic does not support write without response", null)
+            return
+        }
+        
+        // Convert List<Int> to ByteArray
+        val data = value.map { it.toByte() }.toByteArray()
+        characteristic.value = data
+        characteristic.writeType = writeType
+        
+        if (withResponse) {
+            // Store the promise for later resolution
+            characteristicWritePromises[getCharacteristicKey(deviceId, serviceUUID, characteristicUUID)] = promise
+        }
+        
+        if (!gatt.writeCharacteristic(characteristic)) {
+            if (withResponse) {
+                characteristicWritePromises.remove(getCharacteristicKey(deviceId, serviceUUID, characteristicUUID))
+            }
+            promise.reject("WRITE_FAILED", "Failed to initiate characteristic write", null)
+        } else if (!withResponse) {
+            // Write without response doesn't have a callback, so resolve immediately
+            promise.resolve(null)
+        }
+    }
+    
+    fun subscribeToCharacteristic(deviceId: String, serviceUUID: String, characteristicUUID: String, promise: Promise) {
+        val gatt = gattMap[deviceId]
+        if (gatt == null) {
+            promise.reject("DEVICE_NOT_FOUND", "Device not found or not connected", null)
+            return
+        }
+        
+        val service = gatt.getService(UUID.fromString(serviceUUID))
+        if (service == null) {
+            promise.reject("SERVICE_NOT_FOUND", "Service not found", null)
+            return
+        }
+        
+        val characteristic = service.getCharacteristic(UUID.fromString(characteristicUUID))
+        if (characteristic == null) {
+            promise.reject("CHARACTERISTIC_NOT_FOUND", "Characteristic not found", null)
+            return
+        }
+        
+        if (characteristic.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) == 0) {
+            promise.reject("CHARACTERISTIC_NOT_NOTIFIABLE", "Characteristic does not support notifications", null)
+            return
+        }
+        
+        // Enable notifications
+        if (!gatt.setCharacteristicNotification(characteristic, true)) {
+            promise.reject("NOTIFICATION_FAILED", "Failed to enable notifications", null)
+            return
+        }
+        
+        // Write to descriptor to enable notifications
+        val descriptor = characteristic.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
+        if (descriptor != null) {
+            val value = if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) {
+                BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            } else {
+                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            }
+            descriptor.value = value
+            
+            // Store the promise for later resolution
+            descriptorWritePromises[getCharacteristicKey(deviceId, serviceUUID, characteristicUUID)] = promise
+            
+            if (!gatt.writeDescriptor(descriptor)) {
+                descriptorWritePromises.remove(getCharacteristicKey(deviceId, serviceUUID, characteristicUUID))
+                promise.reject("DESCRIPTOR_WRITE_FAILED", "Failed to write descriptor", null)
+            }
+        } else {
+            // If no descriptor, just resolve
+            promise.resolve(null)
+        }
+    }
+    
+    fun unsubscribeFromCharacteristic(deviceId: String, serviceUUID: String, characteristicUUID: String, promise: Promise) {
+        val gatt = gattMap[deviceId]
+        if (gatt == null) {
+            promise.reject("DEVICE_NOT_FOUND", "Device not found or not connected", null)
+            return
+        }
+        
+        val service = gatt.getService(UUID.fromString(serviceUUID))
+        if (service == null) {
+            promise.reject("SERVICE_NOT_FOUND", "Service not found", null)
+            return
+        }
+        
+        val characteristic = service.getCharacteristic(UUID.fromString(characteristicUUID))
+        if (characteristic == null) {
+            promise.reject("CHARACTERISTIC_NOT_FOUND", "Characteristic not found", null)
+            return
+        }
+        
+        // Disable notifications
+        gatt.setCharacteristicNotification(characteristic, false)
+        
+        // Write to descriptor to disable notifications
+        val descriptor = characteristic.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
+        if (descriptor != null) {
+            descriptor.value = BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
+            gatt.writeDescriptor(descriptor)
+        }
+        
+        promise.resolve(null)
+    }
+    
+    private fun getCharacteristicKey(deviceId: String, serviceUUID: String, characteristicUUID: String): String {
+        return "$deviceId-$serviceUUID-$characteristicUUID"
     }
 }

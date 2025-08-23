@@ -5,7 +5,10 @@ import {
   PermissionStatus, 
   ScanOptions, 
   ConnectionOptions,
-  NativeDevice 
+  NativeDevice,
+  ServiceInfo,
+  CharacteristicValueUpdate,
+  CharacteristicWriteOptions
 } from './ExpoBle.types';
 
 export interface ExpoBleModuleEvents {
@@ -15,6 +18,7 @@ export interface ExpoBleModuleEvents {
   onDeviceConnected: (event: { deviceId: string }) => void;
   onScanStarted: () => void;
   onScanStopped: () => void;
+  onCharacteristicValueUpdate: (update: CharacteristicValueUpdate) => void;
   [key: string]: any;
 }
 
@@ -27,9 +31,13 @@ declare class ExpoBleModule extends NativeModule<ExpoBleModuleEvents> {
   stopScan(): Promise<void>;
   connect(deviceId: string, options: ConnectionOptions): Promise<void>;
   disconnect(deviceId: string): Promise<void>;
-  discoverServices(deviceId: string): Promise<any[]>;
+  discoverServices(deviceId: string): Promise<ServiceInfo[]>;
   getConnectedDevices(serviceUUIDs?: string[]): Promise<NativeDevice[]>;
   enableBluetooth(): Promise<void>;
+  readCharacteristic(deviceId: string, serviceUUID: string, characteristicUUID: string): Promise<number[]>;
+  writeCharacteristic(deviceId: string, serviceUUID: string, characteristicUUID: string, value: number[], options?: CharacteristicWriteOptions): Promise<void>;
+  subscribeToCharacteristic(deviceId: string, serviceUUID: string, characteristicUUID: string): Promise<void>;
+  unsubscribeFromCharacteristic(deviceId: string, serviceUUID: string, characteristicUUID: string): Promise<void>;
 }
 
 export default requireNativeModule<ExpoBleModule>('ExpoBle');

@@ -10,6 +10,9 @@ import {
   ScanOptions,
   NativeDevice,
   ConnectionState,
+  ServiceInfo,
+  CharacteristicValueUpdate,
+  CharacteristicWriteOptions,
 } from "./ExpoBle.types";
 import { EventEmitter } from "expo-modules-core/build/ts-declarations/EventEmitter";
 
@@ -135,7 +138,7 @@ export class BleManager {
     }
   }
 
-  async discoverServices(deviceId: string): Promise<any[]> {
+  async discoverServices(deviceId: string): Promise<ServiceInfo[]> {
     console.log('BleManager: Discovering services for device:', deviceId);
     
     const device = this.devices.get(deviceId);
@@ -157,6 +160,111 @@ export class BleManager {
     }
   }
 
+  async readCharacteristic(
+    deviceId: string,
+    serviceUUID: string,
+    characteristicUUID: string
+  ): Promise<number[]> {
+    const device = this.devices.get(deviceId);
+    if (!device) {
+      throw new Error(`Device ${deviceId} not found`);
+    }
+
+    if (device.connectionState !== ConnectionState.Connected) {
+      throw new Error(`Device ${deviceId} is not connected`);
+    }
+
+    try {
+      const value = await ExpoBleModule.readCharacteristic(
+        deviceId,
+        serviceUUID,
+        characteristicUUID
+      );
+      return value;
+    } catch (error) {
+      console.error('BleManager: Read characteristic failed:', error);
+      throw error;
+    }
+  }
+
+  async writeCharacteristic(
+    deviceId: string,
+    serviceUUID: string,
+    characteristicUUID: string,
+    value: number[],
+    options?: CharacteristicWriteOptions
+  ): Promise<void> {
+    const device = this.devices.get(deviceId);
+    if (!device) {
+      throw new Error(`Device ${deviceId} not found`);
+    }
+
+    if (device.connectionState !== ConnectionState.Connected) {
+      throw new Error(`Device ${deviceId} is not connected`);
+    }
+
+    try {
+      await ExpoBleModule.writeCharacteristic(
+        deviceId,
+        serviceUUID,
+        characteristicUUID,
+        value,
+        options
+      );
+    } catch (error) {
+      console.error('BleManager: Write characteristic failed:', error);
+      throw error;
+    }
+  }
+
+  async subscribeToCharacteristic(
+    deviceId: string,
+    serviceUUID: string,
+    characteristicUUID: string
+  ): Promise<void> {
+    const device = this.devices.get(deviceId);
+    if (!device) {
+      throw new Error(`Device ${deviceId} not found`);
+    }
+
+    if (device.connectionState !== ConnectionState.Connected) {
+      throw new Error(`Device ${deviceId} is not connected`);
+    }
+
+    try {
+      await ExpoBleModule.subscribeToCharacteristic(
+        deviceId,
+        serviceUUID,
+        characteristicUUID
+      );
+    } catch (error) {
+      console.error('BleManager: Subscribe to characteristic failed:', error);
+      throw error;
+    }
+  }
+
+  async unsubscribeFromCharacteristic(
+    deviceId: string,
+    serviceUUID: string,
+    characteristicUUID: string
+  ): Promise<void> {
+    const device = this.devices.get(deviceId);
+    if (!device) {
+      throw new Error(`Device ${deviceId} not found`);
+    }
+
+    try {
+      await ExpoBleModule.unsubscribeFromCharacteristic(
+        deviceId,
+        serviceUUID,
+        characteristicUUID
+      );
+    } catch (error) {
+      console.error('BleManager: Unsubscribe from characteristic failed:', error);
+      throw error;
+    }
+  }
+
   async enable(): Promise<void> {
     if (Platform.OS === "android") {
       await ExpoBleModule.enableBluetooth();
@@ -169,6 +277,10 @@ export class BleManager {
 
   onDeviceFound(listener: EventListener<NativeDevice>): UnsubscribeFn {
     return this.addEventListener("deviceFound", listener);
+  }
+
+  onCharacteristicValueUpdate(listener: EventListener<CharacteristicValueUpdate>): UnsubscribeFn {
+    return this.addEventListener("characteristicValueUpdate", listener);
   }
 
   addEventListener(event: string, listener: EventListener): UnsubscribeFn {
@@ -236,6 +348,12 @@ export class BleManager {
     this.nativeSubscriptions.push(
       this.emitter.addListener("onScanStopped", () => {
         this._isScanning = false;
+      })
+    );
+
+    this.nativeSubscriptions.push(
+      this.emitter.addListener("onCharacteristicValueUpdate", (update: CharacteristicValueUpdate) => {
+        this.emit("characteristicValueUpdate", update);
       })
     );
   }

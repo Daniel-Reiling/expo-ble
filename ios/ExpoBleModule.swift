@@ -13,7 +13,8 @@ public class ExpoBleModule: Module {
       "onDeviceDisconnected",
       "onDeviceConnected",
       "onScanStarted",
-      "onScanStopped"
+      "onScanStopped",
+      "onCharacteristicValueUpdate"
     )
     
     OnCreate {
@@ -62,6 +63,40 @@ public class ExpoBleModule: Module {
     
     AsyncFunction("enableBluetooth") { () in
       // iOS doesn't support enabling Bluetooth programmatically
+    }
+    
+    AsyncFunction("readCharacteristic") { (deviceId: String, serviceUUID: String, characteristicUUID: String) -> [Int] in
+      return try await self.bleManager?.readCharacteristic(
+        deviceId: deviceId,
+        serviceUUID: serviceUUID,
+        characteristicUUID: characteristicUUID
+      ) ?? []
+    }
+    
+    AsyncFunction("writeCharacteristic") { (deviceId: String, serviceUUID: String, characteristicUUID: String, value: [Int], options: [String: Any]?) in
+      try await self.bleManager?.writeCharacteristic(
+        deviceId: deviceId,
+        serviceUUID: serviceUUID,
+        characteristicUUID: characteristicUUID,
+        value: value,
+        options: options
+      )
+    }
+    
+    AsyncFunction("subscribeToCharacteristic") { (deviceId: String, serviceUUID: String, characteristicUUID: String) in
+      try await self.bleManager?.subscribeToCharacteristic(
+        deviceId: deviceId,
+        serviceUUID: serviceUUID,
+        characteristicUUID: characteristicUUID
+      )
+    }
+    
+    AsyncFunction("unsubscribeFromCharacteristic") { (deviceId: String, serviceUUID: String, characteristicUUID: String) in
+      try await self.bleManager?.unsubscribeFromCharacteristic(
+        deviceId: deviceId,
+        serviceUUID: serviceUUID,
+        characteristicUUID: characteristicUUID
+      )
     }
   }
 }
