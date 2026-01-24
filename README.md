@@ -321,6 +321,93 @@ interface ConnectionOptions {
 }
 ```
 
+## 🛠️ Development
+
+### Building the Module
+
+This library uses `expo-module-scripts` for building. There are two build modes:
+
+**Development Build (watch mode):**
+```bash
+npm run build
+```
+This starts a watcher that automatically rebuilds when you make changes. Keep this running during development.
+
+**Production Build (one-time):**
+```bash
+npm run build:prod
+```
+This performs a one-time build without watch mode. Use this before publishing.
+
+### Other Development Commands
+
+```bash
+npm run clean          # Clean build artifacts
+npm run lint           # Lint the code
+npm run test           # Run tests
+npm run prepare        # Prepare module (runs after install)
+```
+
+### Working with the Example App
+
+Navigate to the `example/` directory:
+```bash
+cd example
+npm start              # Start Expo dev server
+npm run ios            # Run on iOS simulator
+npm run android        # Run on Android emulator
+```
+
+## 📦 Publishing
+
+### Prerequisites
+
+Before publishing, ensure:
+- All tests pass (`npm run test`)
+- Code is linted (`npm run lint`)
+- You have npm publish rights to the package
+- You're logged in to npm (`npm login`)
+
+### Publishing Steps
+
+1. **Clean and build for production:**
+   ```bash
+   npm run clean
+   npm run build:prod
+   ```
+
+2. **Update version:**
+   ```bash
+   # Increment version (patch, minor, or major)
+   npm version patch    # 0.1.0 -> 0.1.1
+   npm version minor    # 0.1.0 -> 0.2.0
+   npm version major    # 0.1.0 -> 1.0.0
+   ```
+
+3. **Publish to npm:**
+   ```bash
+   npm publish
+   ```
+
+4. **Push git tags:**
+   ```bash
+   git push origin main --tags
+   ```
+
+### What Gets Published
+
+The published npm package includes:
+- `/build/` - Compiled JavaScript and TypeScript definitions
+- `/plugin/` - Expo config plugin
+- `/ios/` - Native iOS source (Swift files and podspec)
+- `/android/` - Native Android source (Kotlin files)
+- Configuration files (`package.json`, `expo-module.config.json`, etc.)
+
+The following are excluded (see `.npmignore`):
+- `/example/` - Example app
+- `/node_modules/` - Dependencies
+- Test files and development tools
+
 ## 🤝 Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request. For major changes, please open an issue first to discuss what you would like to change.
