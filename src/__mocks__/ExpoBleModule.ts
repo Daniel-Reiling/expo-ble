@@ -22,7 +22,7 @@ import {
  * Mock event emitter implementation for testing.
  */
 class MockEventEmitter {
-  private listeners: Map<string, Set<Function>> = new Map();
+  private listeners: Map<string, Set<(...args: any[]) => void>> = new Map();
 
   addListener<EventName extends string>(
     eventName: EventName,
@@ -40,7 +40,7 @@ class MockEventEmitter {
     };
   }
 
-  removeListener(eventName: string, listener: Function): void {
+  removeListener(eventName: string, listener: (...args: any[]) => void): void {
     this.listeners.get(eventName)?.delete(listener);
   }
 
@@ -152,7 +152,7 @@ Object.assign(mockModule, {
     return mockState.permissions;
   },
 
-  async startScan(options: ScanOptions): Promise<void> {
+  async startScan(_options: ScanOptions): Promise<void> {
     mockState.isScanning = true;
     mockModule.emit('onScanStarted');
   },
@@ -162,7 +162,7 @@ Object.assign(mockModule, {
     mockModule.emit('onScanStopped');
   },
 
-  async connect(deviceId: string, options: ConnectionOptions): Promise<void> {
+  async connect(deviceId: string, _options: ConnectionOptions): Promise<void> {
     const device = mockState.discoveredDevices.get(deviceId);
     if (!device) {
       throw new Error(`Device ${deviceId} not found`);
@@ -186,7 +186,7 @@ Object.assign(mockModule, {
     return services;
   },
 
-  async getConnectedDevices(serviceUUIDs?: string[]): Promise<NativeDevice[]> {
+  async getConnectedDevices(_serviceUUIDs?: string[]): Promise<NativeDevice[]> {
     return Array.from(mockState.connectedDevices.values());
   },
 
@@ -195,35 +195,35 @@ Object.assign(mockModule, {
   },
 
   async readCharacteristic(
-    deviceId: string,
-    serviceUUID: string,
-    characteristicUUID: string
+    _deviceId: string,
+    _serviceUUID: string,
+    _characteristicUUID: string
   ): Promise<number[]> {
     return [0x01, 0x02, 0x03]; // Mock value
   },
 
   async writeCharacteristic(
-    deviceId: string,
-    serviceUUID: string,
-    characteristicUUID: string,
-    value: number[],
-    options?: CharacteristicWriteOptions
+    _deviceId: string,
+    _serviceUUID: string,
+    _characteristicUUID: string,
+    _value: number[],
+    _options?: CharacteristicWriteOptions
   ): Promise<void> {
     // Mock write
   },
 
   async subscribeToCharacteristic(
-    deviceId: string,
-    serviceUUID: string,
-    characteristicUUID: string
+    _deviceId: string,
+    _serviceUUID: string,
+    _characteristicUUID: string
   ): Promise<void> {
     // Mock subscription
   },
 
   async unsubscribeFromCharacteristic(
-    deviceId: string,
-    serviceUUID: string,
-    characteristicUUID: string
+    _deviceId: string,
+    _serviceUUID: string,
+    _characteristicUUID: string
   ): Promise<void> {
     // Mock unsubscription
   },

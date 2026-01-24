@@ -1,5 +1,5 @@
 import { Platform } from "expo-modules-core";
-import ExpoBleModule from "./ExpoBleModule";
+import ExpoBleModule, { ExpoBleModuleEvents } from "./ExpoBleModule";
 import {
   BleState,
   PermissionResponse,
@@ -31,6 +31,21 @@ const BLE_EVENTS = {
   CHARACTERISTIC_VALUE_UPDATE: 'characteristicValueUpdate',
   PERMISSIONS_CHANGED: 'permissionsChanged',
 } as const;
+
+/**
+ * Maps BLE event names to their payload types for type-safe event emission.
+ * @internal
+ */
+interface BleEventMap {
+  [BLE_EVENTS.STATE_CHANGE]: BleState;
+  [BLE_EVENTS.DEVICE_FOUND]: NativeDevice;
+  [BLE_EVENTS.DEVICE_CONNECTED]: { device: NativeDevice };
+  [BLE_EVENTS.DEVICE_DISCONNECTED]: { device: NativeDevice };
+  [BLE_EVENTS.SCAN_STARTED]: { options?: ScanOptions };
+  [BLE_EVENTS.SCAN_STOPPED]: Record<string, never>;
+  [BLE_EVENTS.CHARACTERISTIC_VALUE_UPDATE]: CharacteristicValueUpdate;
+  [BLE_EVENTS.PERMISSIONS_CHANGED]: PermissionResponse;
+}
 
 /**
  * Native event name constants.
@@ -94,9 +109,9 @@ interface NativeSubscription {
  */
 export class BleManager {
   private static instance: BleManager;
-  private emitter: EventEmitter<Record<string, any>>;
+  private emitter: EventEmitter<ExpoBleModuleEvents>;
   private devices: Map<string, NativeDevice>;
-  private listeners: Map<string, Set<EventListener>>;
+  private listeners: Map<keyof BleEventMap, Set<EventListener>>;
   private _state: BleState = BleState.Unknown;
   private _isScanning: boolean = false;
   private nativeSubscriptions: NativeSubscription[] = [];
@@ -381,20 +396,16 @@ export class BleManager {
       throw BleError.bluetoothPoweredOff(`Bluetooth is not ready. Current state: ${this.state}`);
     }
 
-    let device = this.devices.get(deviceId);
+    const device = this.devices.get(deviceId);
 
     if (!device) {
       throw BleError.deviceNotFound(deviceId);
     }
 
-    try {
-      await ExpoBleModule.connect(deviceId, options || {});
-      device.connectionState = ConnectionState.Connected;
-      this.emit(BLE_EVENTS.DEVICE_CONNECTED, { device });
-      return device;
-    } catch (error) {
-      throw error;
-    }
+    await ExpoBleModule.connect(deviceId, options || {});
+    device.connectionState = ConnectionState.Connected;
+    this.emit(BLE_EVENTS.DEVICE_CONNECTED, { device });
+    return device;
   }
 
   /**
@@ -460,12 +471,8 @@ export class BleManager {
       throw BleError.deviceDisconnected(deviceId, 'Device is not connected');
     }
 
-    try {
-      const services = await ExpoBleModule.discoverServices(deviceId);
-      return services;
-    } catch (error) {
-      throw error;
-    }
+    const services = await ExpoBleModule.discoverServices(deviceId);
+    return services;
   }
 
   /**
@@ -508,16 +515,12 @@ export class BleManager {
       throw BleError.deviceDisconnected(deviceId, 'Device is not connected');
     }
 
-    try {
-      const value = await ExpoBleModule.readCharacteristic(
-        deviceId,
-        serviceUUID,
-        characteristicUUID
-      );
-      return value;
-    } catch (error) {
-      throw error;
-    }
+    const value = await ExpoBleModule.readCharacteristic(
+      deviceId,
+      serviceUUID,
+      characteristicUUID
+    );
+    return value;
   }
 
   /**
@@ -575,17 +578,13 @@ export class BleManager {
       throw BleError.deviceDisconnected(deviceId, 'Device is not connected');
     }
 
-    try {
-      await ExpoBleModule.writeCharacteristic(
-        deviceId,
-        serviceUUID,
-        characteristicUUID,
-        value,
-        options
-      );
-    } catch (error) {
-      throw error;
-    }
+    await ExpoBleModule.writeCharacteristic(
+      deviceId,
+      serviceUUID,
+      characteristicUUID,
+      value,
+      options
+    );
   }
 
   /**
@@ -635,15 +634,11 @@ export class BleManager {
       throw BleError.deviceDisconnected(deviceId, 'Device is not connected');
     }
 
-    try {
-      await ExpoBleModule.subscribeToCharacteristic(
-        deviceId,
-        serviceUUID,
-        characteristicUUID
-      );
-    } catch (error) {
-      throw error;
-    }
+    await ExpoBleModule.subscribeToCharacteristic(
+      deviceId,
+      serviceUUID,
+      characteristicUUID
+    );
   }
 
   /**
@@ -679,15 +674,11 @@ export class BleManager {
       throw BleError.deviceNotFound(deviceId);
     }
 
-    try {
-      await ExpoBleModule.unsubscribeFromCharacteristic(
-        deviceId,
-        serviceUUID,
-        characteristicUUID
-      );
-    } catch (error) {
-      throw error;
-    }
+    await ExpoBleModule.unsubscribeFromCharacteristic(
+      deviceId,
+      serviceUUID,
+      characteristicUUID
+    );
   }
 
   /**
@@ -810,14 +801,17 @@ export class BleManager {
    * });
    * ```
    */
-  addEventListener(event: string, listener: EventListener): UnsubscribeFn {
+  addEventListener<K extends keyof BleEventMap>(
+    event: K,
+    listener: EventListener<BleEventMap[K]>
+  ): UnsubscribeFn {
     if (!this.listeners.has(event)) {
       this.listeners.set(event, new Set());
     }
-    this.listeners.get(event)!.add(listener);
+    this.listeners.get(event)!.add(listener as EventListener);
 
     return () => {
-      this.listeners.get(event)?.delete(listener);
+      this.listeners.get(event)?.delete(listener as EventListener);
     };
   }
 
@@ -836,7 +830,7 @@ export class BleManager {
    * bleManager.removeAllListeners();
    * ```
    */
-  removeAllListeners(event?: string): void {
+  removeAllListeners(event?: keyof BleEventMap): void {
     if (event) {
       this.listeners.delete(event);
     } else {
@@ -880,8 +874,7 @@ export class BleManager {
    */
   private initializeEventListeners(): void {
     this.nativeSubscriptions.push(
-      this.emitter.addListener(NATIVE_EVENTS.ON_STATE_CHANGE, (event: any) => {
-        const state = event.state || event;
+      this.emitter.addListener(NATIVE_EVENTS.ON_STATE_CHANGE, (state: BleState) => {
         this._state = state;
         this.emit(BLE_EVENTS.STATE_CHANGE, state);
       })
@@ -898,11 +891,11 @@ export class BleManager {
     );
 
     this.nativeSubscriptions.push(
-      this.emitter.addListener(NATIVE_EVENTS.ON_DEVICE_DISCONNECTED, (event: any) => {
+      this.emitter.addListener(NATIVE_EVENTS.ON_DEVICE_DISCONNECTED, (event: { deviceId: string; reason?: string }) => {
         const device = this.devices.get(event.deviceId);
         if (device) {
           device.connectionState = ConnectionState.Disconnected;
-          this.emit(BLE_EVENTS.DEVICE_DISCONNECTED, device);
+          this.emit(BLE_EVENTS.DEVICE_DISCONNECTED, { device });
         }
       })
     );
@@ -926,13 +919,13 @@ export class BleManager {
     );
   }
 
-  /**
-   * Emits an event to all registered listeners.
-   * @private
-   * @param event - The event name to emit
-   * @param data - The data to pass to the listeners
-   */
-  private emit(event: string, data: any): void {
+/**
+ * Emits an event to all registered listeners.
+ * @private
+ * @param event - The event name to emit
+ * @param data - The data to pass to the listeners
+ */
+private emit<K extends keyof BleEventMap>(event: K, data: BleEventMap[K]): void {
     const listeners = this.listeners.get(event);
     if (listeners) {
       listeners.forEach((listener) => listener(data));

@@ -7,9 +7,9 @@ export const Platform = {
 };
 
 export class EventEmitter {
-  private listeners: Map<string, Set<Function>> = new Map();
+  private listeners: Map<string, Set<(...args: any[]) => void>> = new Map();
 
-  addListener(eventName: string, listener: Function) {
+  addListener(eventName: string, listener: (...args: any[]) => void) {
     if (!this.listeners.has(eventName)) {
       this.listeners.set(eventName, new Set());
     }
@@ -38,7 +38,7 @@ export class EventEmitter {
   }
 }
 
-export function requireNativeModule(moduleName: string) {
+export function requireNativeModule(_moduleName: string) {
   // This will be mocked per test
   return {};
 }

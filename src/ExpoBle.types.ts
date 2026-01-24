@@ -271,7 +271,7 @@ export type BleEventType =
  *
  * @template T - The type of data carried by the event
  */
-export interface BleEvent<T = any> {
+export interface BleEvent<T = unknown> {
   /** The type of event that occurred */
   type: BleEventType;
   /** Event-specific data */
@@ -285,7 +285,7 @@ export interface BleEvent<T = any> {
  *
  * @template T - The type of event data
  */
-export type EventListener<T = any> = (event: T) => void;
+export type EventListener<T = unknown> = (event: T) => void;
 
 /**
  * Function to unsubscribe from an event listener.
@@ -324,7 +324,7 @@ export class BleError extends Error {
   /**
    * Additional context or details about the error.
    */
-  public readonly details?: any;
+  public readonly details?: unknown;
 
   /**
    * Creates a new BleError.
@@ -333,15 +333,20 @@ export class BleError extends Error {
    * @param code - Specific BLE error code
    * @param details - Optional additional error details
    */
-  constructor(message: string, code: BleErrorCode, details?: any) {
+  constructor(message: string, code: BleErrorCode, details?: unknown) {
     super(message);
     this.name = 'BleError';
     this.code = code;
     this.details = details;
 
     // Maintains proper stack trace for where our error was thrown (only available on V8)
-    if (typeof (Error as any).captureStackTrace === 'function') {
-      (Error as any).captureStackTrace(this, BleError);
+    interface ErrorWithCaptureStackTrace {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type -- V8's captureStackTrace accepts any constructor
+      captureStackTrace(targetObject: object, constructorOpt?: Function): void;
+    }
+    const ErrorConstructor = Error as unknown as ErrorWithCaptureStackTrace | undefined;
+    if (typeof ErrorConstructor?.captureStackTrace === 'function') {
+      ErrorConstructor.captureStackTrace(this, BleError);
     }
   }
 

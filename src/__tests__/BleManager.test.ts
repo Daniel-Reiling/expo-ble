@@ -431,7 +431,7 @@ describe('BleManager', () => {
   describe('Event Listeners', () => {
     it('should register event listener', () => {
       const listener = jest.fn();
-      const unsubscribe = bleManager.addEventListener('testEvent', listener);
+      const unsubscribe = bleManager.addEventListener('deviceFound', listener);
 
       expect(typeof unsubscribe).toBe('function');
     });

@@ -10,6 +10,16 @@
   <strong>A comprehensive Bluetooth Low Energy (BLE) library for Expo and React Native applications</strong>
 </div>
 
+---
+
+> **📢 Hey there!**
+>
+> This library is **not affiliated with or maintained by the Expo team** — it's built by me, Daniel Reiling! 👋
+>
+> It's the BLE library I wish Expo came with, so I made it myself. Built with Expo's Modules API for seamless integration. Feedback and contributions are always welcome!
+
+---
+
 ## 🚀 Features
 
 - **Cross-platform**: Works seamlessly on iOS and Android
@@ -393,6 +403,4 @@ SOFTWARE.
 
 ---
 
-<div align="center">
-  Made with ❤️ by the Expo community
-</div>
+Made with ☕️ by [Daniel Reiling](https://github.com/danielreiling)

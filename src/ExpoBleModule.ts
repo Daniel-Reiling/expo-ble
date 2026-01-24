@@ -33,7 +33,8 @@ export interface ExpoBleModuleEvents {
   /** Emitted when a subscribed characteristic sends a new value */
   onCharacteristicValueUpdate: (update: CharacteristicValueUpdate) => void;
   /** Allow additional event types for extensibility */
-  [key: string]: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Required for compatibility with expo-modules-core EventsMap
+  [key: string]: (...args: any[]) => void;
 }
 
 /**
